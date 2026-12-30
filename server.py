@@ -52,7 +52,8 @@ ALLOWED_ORIGINS = [o.strip() for o in os.environ.get(
 CRF = 18
 MAX_SHORT = 1080
 MAX_LONG = 1920
-MAX_FPS = 120
+MAX_FPS = int(os.environ.get("FROK_RENDER_MAX_FPS", "120") or "120")
+SUPPORTED_FPS = 60 if MAX_FPS < 120 else 120
 TONEMAP = ("zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,"
            "tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p")
 
@@ -139,8 +140,11 @@ def target_size(w, h):
 
 
 def build_ffmpeg_args(src, dst, info):
+    # Output is locked to 1080p: 60fps normally, 120fps when the source is 120
+    # and the server is configured for it (FROK_RENDER_MAX_FPS >= 120).
     tw, th = target_size(info["width"], info["height"])
-    fps = int(max(1, min(MAX_FPS, round(info["fps"] or 30))))
+    fps = int(info.get("target_fps") or (120 if (SUPPORTED_FPS >= 120 and (info.get("fps") or 0) > 90) else 60))
+    fps = 120 if (fps >= 120 and SUPPORTED_FPS >= 120) else 60
     vf = []
     if info["hdr"]:
         vf.append(TONEMAP)
@@ -385,6 +389,8 @@ def health():
         "queue": {"queued": queued, "processing": processing, "done": done},
         "maxMb": int(MAX_UPLOAD_BYTES / 1024 / 1024),
         "maxSeconds": int(MAX_DURATION),
+        "maxFps": SUPPORTED_FPS,
+        "accept": "1080p 60fps" + (" / 120fps" if SUPPORTED_FPS >= 120 else ""),
     }
 
 
@@ -438,6 +444,21 @@ async def create_job(request: Request, video: UploadFile = File(...), ticket: st
     if info["width"] <= 0 or info["height"] <= 0:
         shutil.rmtree(folder, ignore_errors=True)
         return _err(400, "not_video", "ما قدرنا نقرأ الفيديو — تأكد إنه ملف فيديو صالح.")
+
+    # «الآمنة» تقبل فقط 1080p بمعدل 60 إطار/ث (أو 120 إذا كان السيرفر يتحمّلها).
+    short_edge = min(info["width"], info["height"])
+    long_edge = max(info["width"], info["height"])
+    if short_edge != 1080 or long_edge > 1920:
+        shutil.rmtree(folder, ignore_errors=True)
+        return _err(422, "must_1080p", "الوضع الآمن يقبل فقط فيديو 1080p (1080×1920 أو 1920×1080).")
+    src_fps = float(info.get("fps") or 0)
+    near60 = abs(src_fps - 60) <= 2.5
+    near120 = SUPPORTED_FPS >= 120 and abs(src_fps - 120) <= 4.5
+    if not (near60 or near120):
+        shutil.rmtree(folder, ignore_errors=True)
+        msg = "الوضع الآمن يقبل فقط 1080p بمعدل 60 إطار/ث" + (" أو 120 إطار/ث." if SUPPORTED_FPS >= 120 else ".")
+        return _err(422, "must_60fps", msg)
+    info["target_fps"] = 120 if near120 else 60
 
     job = {
         "id": job_id,
