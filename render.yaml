@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: frok-render-server
+    env: docker
+    plan: free
+    autoDeploy: true
+    envVars:
+      - key: FROK_RENDER_SECRET
+        sync: false
+      - key: FROK_RENDER_MAX_MB
+        value: "300"
+      - key: FROK_RENDER_MAX_SECONDS
+        value: "300"
+      - key: FROK_RENDER_ORIGINS
+        value: "https://frok.pages.dev,https://frok.dev,https://f4k.vercel.app,https://frokk.vercel.app"
