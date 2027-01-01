@@ -154,6 +154,7 @@ def build_ffmpeg_args(src, dst, info):
     vf.append(f"fps={fps}")
     args = [
         "ffmpeg", "-hide_banner", "-nostdin", "-y",
+        "-threads", "1",
         "-i", str(src),
         "-map", "0:v:0",
     ]
@@ -171,7 +172,8 @@ def build_ffmpeg_args(src, dst, info):
     else:
         args += ["-an"]
     args += [
-        "-threads", str(max(1, min(4, os.cpu_count() or 2))),
+        "-filter_threads", "1",
+        "-threads", "2",
         "-movflags", "+faststart",
         "-progress", "pipe:1", "-nostats",
         str(dst),
